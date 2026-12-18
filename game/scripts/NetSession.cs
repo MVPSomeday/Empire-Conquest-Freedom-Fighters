@@ -47,12 +47,15 @@ public partial class NetSession : Node
     // =======================================================================
 
     private string _savePath = "";
-    private ulong _lastManualSaveMs;
+    private ulong? _lastManualSaveMs;
+
+    /// <summary>Manual saves (F5) are limited to one per minute, shared by all players.</summary>
+    public const ulong ManualSaveCooldownMs = 60_000;
 
     /// <summary>The server saves whenever a turn completes (every turn by default). Players can also save with F5.</summary>
     public const int AutosaveEveryTurns = 1;
 
-    /// <summary>A seated player asked for a save (F5). Limited to one a second so it can't be spammed.</summary>
+    /// <summary>A seated player asked for a save (F5). Limited to one a minute so it can't be spammed.</summary>
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
     public void RequestSave()
     {
@@ -61,7 +64,12 @@ public partial class NetSession : Node
         if (!_slotOfPeer.ContainsKey(peer)) return;
 
         ulong now = Time.GetTicksMsec();
-        if (now - _lastManualSaveMs < 1000) return;
+        if (_lastManualSaveMs is { } last && now - last < ManualSaveCooldownMs)
+        {
+            int wait = (int)Math.Ceiling((ManualSaveCooldownMs - (now - last)) / 1000.0);
+            RpcId(peer, MethodName.Notice, $"Already saved recently. You can save again in {wait}s.");
+            return;
+        }
         _lastManualSaveMs = now;
 
         Autosave();
@@ -171,9 +179,11 @@ public partial class NetSession : Node
             ((ENetMultiplayerPeer)Multiplayer.MultiplayerPeer).DisconnectPeer((int)old);
         }
 
-        _tokens[slot] = token.Length == 0 ? Guid.NewGuid().ToString("N") : token;
+        string seatToken = token.Length == 0 ? Guid.NewGuid().ToString("N") : token;
+        bool seatChanged = _tokens[slot] != seatToken;
+        _tokens[slot] = seatToken;
         _slotOfPeer[peer] = slot;
-        Autosave(); // remember who sits where, so they can come back after a restart
+        if (seatChanged) Autosave(); // remember who sits where; a player simply reconnecting doesn't cause a write
         GD.Print($"[server] {GameConfig.PlayerNames[slot]} joined (peer {peer}); catching them up on {_host.Log.Count} commands");
 
         string log = string.Join('\n', _host.Log.Select(CommandText.Format));

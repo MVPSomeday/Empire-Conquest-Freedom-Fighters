@@ -585,8 +585,19 @@ public partial class Main : Node3D
     private void WriteOfflineAutosave() =>
         SaveStore.Write(SaveStore.OfflineAutosavePath, new SaveData(_config, _offlineLog, Array.Empty<string?>()), out _);
 
+    private ulong? _lastManualSaveMs;
+
     private void SaveOffline()
     {
+        ulong now = Time.GetTicksMsec();
+        if (_lastManualSaveMs is { } last && now - last < NetSession.ManualSaveCooldownMs)
+        {
+            int wait = (int)Math.Ceiling((NetSession.ManualSaveCooldownMs - (now - last)) / 1000.0);
+            _hud.Toast($"Already saved recently. You can save again in {wait}s.");
+            return;
+        }
+        _lastManualSaveMs = now;
+
         var data = new SaveData(_config, _offlineLog, Array.Empty<string?>());
         _hud.Toast(SaveStore.Write(SaveStore.QuickSavePath, data, out var error)
             ? $"Saved (turn {_state.Turn})"

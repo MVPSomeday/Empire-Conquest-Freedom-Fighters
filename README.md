@@ -58,8 +58,8 @@ Then players join with that machine's address, e.g. `192.168.1.20` on the same n
 
 Saving is deliberately infrequent so it never slows the game: an autosave happens when a turn completes (and once when you close an offline game), and `F5` saves on demand. A crash loses at most the turn in progress.
 
-- **Offline:** "Continue offline game" on the main menu picks up the autosave. `F5` saves to a separate quick-save slot and `F9` loads it.
-- **Online:** the server writes one save file for the whole game (clients save nothing; they replay the server's log when they join). Any seated player can press `F5` to force a save. The file also records which player owns which seat, so after a restart each player gets their own seat back. On the main menu, "Host your last online game again" resumes the most recent one, and players get their old seats back when they rejoin. For a dedicated server, pass `--load=<path to a .hexsave file>`; it keeps saving into that same file.
+- **Offline:** "Continue offline game" on the main menu picks up the autosave. `F5` saves to a separate quick-save slot (once a minute at most) and `F9` loads it.
+- **Online:** the server writes one save file for the whole game (clients save nothing; they replay the server's log when they join). Any seated player can press `F5` to force a save (limited to one per minute for the whole game; the turn-end autosave isn't affected). The file also records which player owns which seat, so after a restart each player gets their own seat back. On the main menu, "Host your last online game again" resumes the most recent one, and players get their old seats back when they rejoin. For a dedicated server, pass `--load=<path to a .hexsave file>`; it keeps saving into that same file.
 
 Saves are small text files in Godot's user folder: `%APPDATA%\Godot\app_userdata\Hexfront\saves`. A save is just the game's setup plus every command played, and loading replays them. That means a save only loads on the version of the rules it was made with. If a later change to the rules breaks an old save, loading says so instead of loading something wrong.
 
