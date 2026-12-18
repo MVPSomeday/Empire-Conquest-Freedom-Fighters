@@ -83,7 +83,7 @@ public partial class Hud : CanvasLayer
 
     /// <summary>Online, you play one seat and the map is the server's, so the offline-only keys aren't shown.</summary>
     public void SetOnline(bool online) => _help.Text = online
-        ? "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\nEnter: end turn    Esc: deselect"
+        ? "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\nEnter: end turn    Esc: deselect    F5: save"
         : "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\n"
           + "Tab: switch player    Enter: end turn    Esc: deselect    F5: save    F9: load\n"
           + "R: new map    M: map type    P: player count    F: reveal whole map";

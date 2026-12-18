@@ -63,6 +63,8 @@ public partial class Main : Node3D
     private int _screenshotFrame = 40;
     private bool _demoMove;
     private bool _demoSwitch;
+    private bool _demoEndTurn;
+    private bool _demoSave;
     private bool _demoCenter;
     private float? _demoDistance;
     private int _gameFrames;
@@ -134,6 +136,8 @@ public partial class Main : Node3D
             else if (arg == "--center") _demoCenter = true;
             else if (arg == "--demo-move") _demoMove = true;
             else if (arg == "--demo-switch") _demoSwitch = true;
+            else if (arg == "--demo-endturn") _demoEndTurn = true;
+            else if (arg == "--demo-save") _demoSave = true;
         }
     }
 
@@ -271,7 +275,11 @@ public partial class Main : Node3D
 
     public override void _Notification(int what)
     {
-        if (what == NotificationWMCloseRequest) StopLocalServer();
+        if (what == NotificationWMCloseRequest)
+        {
+            if (_gameStarted && !_online && _offlineLog.Count > 0) WriteOfflineAutosave(); // one write on exit, so nothing is lost
+            StopLocalServer();
+        }
     }
 
     public override void _ExitTree() => StopLocalServer();
@@ -297,6 +305,7 @@ public partial class Main : Node3D
         _net.Joined += OnJoined;
         _net.CommandApplied += OnCommandApplied;
         _net.CommandRejected += reason => _hud.Toast(reason);
+        _net.NoticeReceived += message => _hud.Toast(message);
         _net.PresenceChanged += mask =>
         {
             _presence = mask;
@@ -444,6 +453,10 @@ public partial class Main : Node3D
                 case Key.Enter:
                 case Key.KpEnter: Submit(new EndTurnCommand()); break;
                 case Key.Escape: Select(null); break;
+                case Key.F5:
+                    if (_online) _net!.RequestSaveFromServer();
+                    else SaveOffline();
+                    break;
             }
 
             if (_online) return; // the rest are offline-only: they would change the game for just one player
@@ -451,7 +464,6 @@ public partial class Main : Node3D
             switch (key.Keycode)
             {
                 case Key.Tab: SwitchViewer(); break;
-                case Key.F5: SaveOffline(); break;
                 case Key.F9: LoadOffline(SaveStore.QuickSavePath); break;
                 case Key.R: StartGame(_config with { Seed = (int)(Time.GetTicksMsec() % 100000) }, 0, null); break;
                 case Key.M:
@@ -550,7 +562,7 @@ public partial class Main : Node3D
         }
 
         _offlineLog.Add(new LogEntry(_viewer, command));
-        SaveStore.Write(SaveStore.OfflineAutosavePath, new SaveData(_config, _offlineLog, Array.Empty<string?>()), out _);
+        if (_state.Turn != turnBefore) WriteOfflineAutosave(); // a finished turn is the checkpoint, not every command
 
         foreach (var ev in result.Events) Present(ev);
 
@@ -569,6 +581,9 @@ public partial class Main : Node3D
 
         RefreshAll();
     }
+
+    private void WriteOfflineAutosave() =>
+        SaveStore.Write(SaveStore.OfflineAutosavePath, new SaveData(_config, _offlineLog, Array.Empty<string?>()), out _);
 
     private void SaveOffline()
     {
@@ -701,6 +716,13 @@ public partial class Main : Node3D
                 .OrderByDescending(kv => kv.Key.DistanceTo(scout.Position))
                 .First().Key;
             Submit(new MoveUnitCommand(id, farthest));
+        }
+
+        if (_gameFrames == 14 && _demoEndTurn) Submit(new EndTurnCommand());
+        if (_gameFrames == 18 && _demoSave)
+        {
+            if (_online) _net!.RequestSaveFromServer();
+            else SaveOffline();
         }
 
         if (_gameFrames == 12 && _demoSwitch && !_online)

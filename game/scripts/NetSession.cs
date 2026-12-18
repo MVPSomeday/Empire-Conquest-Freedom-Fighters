@@ -47,10 +47,38 @@ public partial class NetSession : Node
     // =======================================================================
 
     private string _savePath = "";
+    private ulong _lastManualSaveMs;
+
+    /// <summary>The server saves whenever a turn completes (every turn by default). Players can also save with F5.</summary>
+    public const int AutosaveEveryTurns = 1;
+
+    /// <summary>A seated player asked for a save (F5). Limited to one a second so it can't be spammed.</summary>
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    public void RequestSave()
+    {
+        if (_host is null) return;
+        long peer = Multiplayer.GetRemoteSenderId();
+        if (!_slotOfPeer.ContainsKey(peer)) return;
+
+        ulong now = Time.GetTicksMsec();
+        if (now - _lastManualSaveMs < 1000) return;
+        _lastManualSaveMs = now;
+
+        Autosave();
+        foreach (long other in _slotOfPeer.Keys)
+            RpcId(other, MethodName.Notice, $"{GameConfig.PlayerNames[_slotOfPeer[peer]]} saved the game (turn {_host.State.Turn})");
+    }
+
+    [Rpc(TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    public void Notice(string message) => NoticeReceived?.Invoke(message);
+
+    public event Action<string>? NoticeReceived;
+
+    public void RequestSaveFromServer() => RpcId(1, MethodName.RequestSave);
 
     /// <summary>
-    /// Starts serving. The game is saved to <paramref name="savePath"/> after every change, so a crash or a closed
-    /// window never loses anything. Pass <paramref name="restore"/> to continue a saved game instead of starting fresh.
+    /// Starts serving. The game is saved to <paramref name="savePath"/> whenever a turn completes (and on request),
+    /// so a crash loses at most the current turn. Pass <paramref name="restore"/> to continue a saved game instead of starting fresh.
     /// </summary>
     public Error StartServer(int port, string savePath, GameConfig? newGame = null, SaveData? restore = null)
     {
@@ -168,6 +196,7 @@ public partial class NetSession : Node
             return;
         }
 
+        int turnBefore = _host.State.Turn;
         var result = _host.Submit(slot, command);
         if (!result.Ok)
         {
@@ -175,7 +204,8 @@ public partial class NetSession : Node
             return;
         }
 
-        Autosave();
+        // Saving on every command would be wasteful; a finished turn is the natural checkpoint.
+        if (_host.State.Turn != turnBefore && _host.State.Turn % AutosaveEveryTurns == 0) Autosave();
         uint checksum = _host.State.Checksum();
         foreach (long other in _slotOfPeer.Keys)
             RpcId(other, MethodName.ApplyCommand, slot, text, (int)checksum);
