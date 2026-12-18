@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Godot;
 using Hexfront.Core;
@@ -7,9 +8,12 @@ using Hexfront.Core;
 namespace Hexfront;
 
 /// <summary>
-/// Milestone 1 scene: a 3D hex map you can look around, with a few units per player.
-/// Both players live in this one window for now ("hot-seat"); Tab switches whose view you have.
-/// All rule changes go through <see cref="GameState.Execute"/>, the same path a network server will use.
+/// The game scene. It can run three ways:
+///   - offline: everyone shares this window ("hot-seat"); Tab switches whose view you have
+///   - online client: connect to a server; you play one seat, the server decides what's legal
+///   - server (headless): no graphics, just <see cref="NetSession"/> running the game
+/// In every mode, rule changes go through <see cref="GameState.Execute"/>. Online, the server runs it first and
+/// every client replays the accepted commands.
 /// </summary>
 public partial class Main : Node3D
 {
@@ -20,29 +24,60 @@ public partial class Main : Node3D
     private UnitView _units = null!;
     private CameraRig _rig = null!;
     private Hud _hud = null!;
+    private MainMenu? _menu;
+    private NetSession? _net;
 
-    private int _seed;
-    private MapType _mapType = MapType.Continents;
-    private int _playerCount = 2;
+    private GameConfig _config = new(MapType.Continents, 0, 2);
+    private bool _gameStarted;
+    private bool _online;
+    private bool[] _presence = Array.Empty<bool>();
+    private int _serverProcessId;
+
     private bool _revealAll;
     private int _viewer;
     private int? _selectedUnitId;
     private HexCoord? _hover;
     private HexCoord? _pathPreviewFor;
 
-    // Command-line hooks for automated checks: godot ... -- --seed=42 --screenshot=out.png --demo-move
+    // Connecting (online)
+    private string _connectHost = "";
+    private int _connectPort = NetSession.DefaultPort;
+    private int _connectRetries;
+    private string? _tokenOverride;
+
+    // Command-line options. Everything after "--" is ours, e.g.:
+    //   godot --headless -- --server --port=7777 --type=continents --players=4 --seed=7
+    //   godot -- --connect=127.0.0.1:7777
+    //   godot -- --offline --seed=42 --screenshot=out.png --demo-move
+    private bool _serverMode;
+    private int _port = NetSession.DefaultPort;
+    private string? _connectArg;
+    private bool _offlineArg;
+    private MapType _argType = MapType.Continents;
+    private int _argPlayers = 2;
+    private int _argSeed;
     private string? _screenshotPath;
     private int _screenshotFrame = 40;
     private bool _demoMove;
     private bool _demoSwitch;
     private bool _demoCenter;
     private float? _demoDistance;
-    private int _frame;
+    private int _gameFrames;
+
+    // =======================================================================
+    // Startup
+    // =======================================================================
 
     public override void _Ready()
     {
-        _seed = (int)(Time.GetTicksMsec() % 100000);
+        _argSeed = (int)(Time.GetTicksMsec() % 100000);
         ParseArgs();
+
+        if (_serverMode)
+        {
+            RunServer();
+            return;
+        }
 
         AddChild(MakeEnvironment());
         AddChild(MakeSun());
@@ -50,23 +85,42 @@ public partial class Main : Node3D
         _rig = new CameraRig { Name = "CameraRig" };
         AddChild(_rig);
 
-        _hud = new Hud { Name = "Hud" };
+        _hud = new Hud { Name = "Hud", Visible = false };
         AddChild(_hud);
         _hud.EndTurnPressed += () => Submit(new EndTurnCommand());
 
-        StartNewGame(_seed);
+        if (_connectArg is not null)
+        {
+            ParseAddress(_connectArg, out string host, out int port);
+            Connect(host, port, retries: 0);
+        }
+        else if (_offlineArg || _screenshotPath is not null)
+        {
+            StartGame(new GameConfig(_argType, _argSeed, _argPlayers), viewer: 0, replay: null);
+        }
+        else
+        {
+            ShowMenu();
+        }
     }
 
     private void ParseArgs()
     {
         foreach (var arg in OS.GetCmdlineUserArgs())
         {
-            if (arg.StartsWith("--seed=")) _seed = int.Parse(arg["--seed=".Length..]);
-            else if (arg.StartsWith("--screenshot=")) _screenshotPath = arg["--screenshot=".Length..];
-            else if (arg.StartsWith("--frames=")) _screenshotFrame = int.Parse(arg["--frames=".Length..]);
-            else if (arg.StartsWith("--distance=")) _demoDistance = float.Parse(arg["--distance=".Length..], System.Globalization.CultureInfo.InvariantCulture);
-            else if (arg.StartsWith("--type=")) _mapType = Enum.Parse<MapType>(arg["--type=".Length..], ignoreCase: true);
-            else if (arg.StartsWith("--players=")) _playerCount = int.Parse(arg["--players=".Length..]);
+            string Value(string prefix) => arg[prefix.Length..];
+
+            if (arg == "--server") _serverMode = true;
+            else if (arg.StartsWith("--port=")) _port = int.Parse(Value("--port="), CultureInfo.InvariantCulture);
+            else if (arg.StartsWith("--connect=")) _connectArg = Value("--connect=");
+            else if (arg.StartsWith("--token=")) _tokenOverride = Value("--token=");
+            else if (arg == "--offline") _offlineArg = true;
+            else if (arg.StartsWith("--seed=")) _argSeed = int.Parse(Value("--seed="), CultureInfo.InvariantCulture);
+            else if (arg.StartsWith("--type=")) _argType = Enum.Parse<MapType>(Value("--type="), ignoreCase: true);
+            else if (arg.StartsWith("--players=")) _argPlayers = int.Parse(Value("--players="), CultureInfo.InvariantCulture);
+            else if (arg.StartsWith("--screenshot=")) _screenshotPath = Value("--screenshot=");
+            else if (arg.StartsWith("--frames=")) _screenshotFrame = int.Parse(Value("--frames="), CultureInfo.InvariantCulture);
+            else if (arg.StartsWith("--distance=")) _demoDistance = float.Parse(Value("--distance="), CultureInfo.InvariantCulture);
             else if (arg == "--reveal") _revealAll = true;
             else if (arg == "--center") _demoCenter = true;
             else if (arg == "--demo-move") _demoMove = true;
@@ -74,7 +128,17 @@ public partial class Main : Node3D
         }
     }
 
-    // ---- Setup -------------------------------------------------------------
+    private static void ParseAddress(string text, out string host, out int port)
+    {
+        host = text;
+        port = NetSession.DefaultPort;
+        int colon = text.LastIndexOf(':');
+        if (colon > 0 && int.TryParse(text[(colon + 1)..], out int p))
+        {
+            port = p;
+            host = text[..colon];
+        }
+    }
 
     private static WorldEnvironment MakeEnvironment() => new()
     {
@@ -97,17 +161,157 @@ public partial class Main : Node3D
         DirectionalShadowMaxDistance = 120f,
     };
 
-    private void StartNewGame(int seed)
+    // =======================================================================
+    // Server mode (no graphics)
+    // =======================================================================
+
+    private void RunServer()
     {
-        _seed = seed;
+        _net = new NetSession { Name = "Net" };
+        AddChild(_net);
+
+        var config = new GameConfig(_argType, _argSeed, Math.Clamp(_argPlayers, 1, GameConfig.MaxPlayers));
+        var error = _net.StartServer(_port, config);
+        if (error != Error.Ok)
+        {
+            GD.PrintErr($"[server] couldn't start on port {_port}: {error}");
+            GetTree().Quit(1);
+        }
+    }
+
+    // =======================================================================
+    // Menu, hosting and joining
+    // =======================================================================
+
+    private void ShowMenu()
+    {
+        _menu = new MainMenu { Name = "Menu" };
+        AddChild(_menu);
+
+        _menu.PlayOffline += config => StartGame(config, viewer: 0, replay: null);
+        _menu.Join += (host, port) =>
+        {
+            _menu.SetStatus($"Connecting to {host}:{port}...");
+            Connect(host, port, retries: 0);
+        };
+        _menu.Host += (config, port) =>
+        {
+            _menu.SetStatus("Starting your game...");
+            StartLocalServer(config, port);
+            Connect("127.0.0.1", port, retries: 8); // the server needs a moment to come up
+        };
+    }
+
+    /// <summary>Runs a second copy of this program in the background as a headless server.</summary>
+    private void StartLocalServer(GameConfig config, int port)
+    {
+        var args = new List<string>();
+        if (OS.HasFeature("editor"))
+        {
+            args.Add("--path");
+            args.Add(ProjectSettings.GlobalizePath("res://"));
+        }
+        args.AddRange(new[]
+        {
+            "--headless", "--",
+            "--server", $"--port={port}",
+            $"--type={config.MapType}", $"--players={config.PlayerCount}",
+            $"--seed={config.Seed.ToString(CultureInfo.InvariantCulture)}",
+        });
+
+        _serverProcessId = OS.CreateProcess(OS.GetExecutablePath(), args.ToArray());
+    }
+
+    private void StopLocalServer()
+    {
+        if (_serverProcessId > 0) OS.Kill(_serverProcessId);
+        _serverProcessId = 0;
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMCloseRequest) StopLocalServer();
+    }
+
+    public override void _ExitTree() => StopLocalServer();
+
+    private void Connect(string host, int port, int retries)
+    {
+        _connectHost = host;
+        _connectPort = port;
+        _connectRetries = retries;
+        BeginConnect();
+    }
+
+    private void BeginConnect()
+    {
+        if (_net is not null)
+        {
+            RemoveChild(_net); // free the name "Net" right away; RPC paths must match the server's
+            _net.QueueFree();
+        }
+
+        _net = new NetSession { Name = "Net" };
+        AddChild(_net);
+        _net.Joined += OnJoined;
+        _net.CommandApplied += OnCommandApplied;
+        _net.CommandRejected += reason => _hud.Toast(reason);
+        _net.PresenceChanged += mask =>
+        {
+            _presence = mask;
+            if (_gameStarted) RefreshAll();
+        };
+        _net.Failed += OnNetFailed;
+
+        var error = _net.StartClient(_connectHost, _connectPort, _tokenOverride);
+        if (error != Error.Ok) OnNetFailed($"Couldn't start connecting ({error}).");
+    }
+
+    private void OnNetFailed(string message)
+    {
+        if (_gameStarted)
+        {
+            _hud.Toast(message);
+            return;
+        }
+
+        if (_connectRetries-- > 0)
+        {
+            GetTree().CreateTimer(1.0).Timeout += BeginConnect;
+            return;
+        }
+        _menu?.SetStatus(message);
+    }
+
+    private void OnJoined(int playerId, GameConfig config, List<LogEntry> log)
+    {
+        _online = true;
+        StartGame(config, playerId, log);
+        _hud.Toast($"Joined as {GameConfig.PlayerNames[playerId]}");
+    }
+
+    // =======================================================================
+    // Starting a game
+    // =======================================================================
+
+    private void StartGame(GameConfig config, int viewer, List<LogEntry>? replay)
+    {
+        _config = config;
         _selectedUnitId = null;
         _hover = null;
         _pathPreviewFor = null;
 
+        if (_menu is not null)
+        {
+            _menu.QueueFree();
+            _menu = null;
+        }
         _map?.QueueFree();
         _units?.QueueFree();
 
-        _state = GameSetup.NewGame(MapSettings.ForPlayers(_mapType, seed, _playerCount), Palette.PlayerNames.Take(_playerCount).ToList());
+        _state = config.CreateState();
+        if (replay is not null)
+            foreach (var entry in replay) _state.Execute(entry.PlayerId, entry.Command); // catching up: no animation
 
         _map = new MapView { Name = "Map" };
         AddChild(_map);
@@ -120,13 +324,17 @@ public partial class Main : Node3D
         var (min, max) = _map.Bounds();
         _rig.SetBounds(min, max);
 
-        _viewer = 0;
+        _viewer = viewer;
         FocusOnOwnUnits();
         if (_demoCenter) _rig.FocusOn((new Vector3(min.X, 0, min.Y) + new Vector3(max.X, 0, max.Y)) / 2f);
         _rig.SetDistance(_demoDistance ?? 13f);
 
+        _gameStarted = true;
+        _gameFrames = 0;
+        _hud.Visible = true;
+        _hud.SetOnline(_online);
         RefreshAll();
-        _hud.Toast($"New map (seed {seed})");
+        _hud.Toast(_online ? "Connected" : $"New map (seed {config.Seed})");
     }
 
     private void FocusOnOwnUnits()
@@ -135,11 +343,14 @@ public partial class Main : Node3D
         if (first is not null) _rig.FocusOn(MapView.WorldPos(first.Position));
     }
 
-    // ---- Per-frame ---------------------------------------------------------
+    // =======================================================================
+    // Per-frame
+    // =======================================================================
 
     public override void _Process(double delta)
     {
-        _frame++;
+        if (!_gameStarted) return;
+        _gameFrames++;
         UpdateHover();
         RunDemoScript();
     }
@@ -170,10 +381,14 @@ public partial class Main : Node3D
         _map.ShowPath(path ?? new List<HexCoord>());
     }
 
-    // ---- Input -------------------------------------------------------------
+    // =======================================================================
+    // Input
+    // =======================================================================
 
     public override void _UnhandledInput(InputEvent e)
     {
+        if (!_gameStarted) return;
+
         if (e is InputEventMouseButton { Pressed: true } mb)
         {
             if (mb.ButtonIndex == MouseButton.Left) OnLeftClick(mb.Position);
@@ -183,18 +398,24 @@ public partial class Main : Node3D
         {
             switch (key.Keycode)
             {
-                case Key.Tab: SwitchViewer(); break;
                 case Key.Enter:
                 case Key.KpEnter: Submit(new EndTurnCommand()); break;
                 case Key.Escape: Select(null); break;
-                case Key.R: StartNewGame((int)(Time.GetTicksMsec() % 100000)); break;
+            }
+
+            if (_online) return; // the rest are offline-only: they would change the game for just one player
+
+            switch (key.Keycode)
+            {
+                case Key.Tab: SwitchViewer(); break;
+                case Key.R: StartGame(_config with { Seed = (int)(Time.GetTicksMsec() % 100000) }, 0, null); break;
                 case Key.M:
-                    _mapType = (MapType)(((int)_mapType + 1) % Enum.GetValues<MapType>().Length);
-                    StartNewGame(_seed); // same seed, so you can compare map types side by side
+                    // Same seed, so you can compare map types side by side.
+                    StartGame(_config with { MapType = (MapType)(((int)_config.MapType + 1) % Enum.GetValues<MapType>().Length) }, 0, null);
                     break;
                 case Key.P:
-                    _playerCount = PlayerCounts[(Array.IndexOf(PlayerCounts, _playerCount) + 1) % PlayerCounts.Length];
-                    StartNewGame(_seed);
+                    int next = PlayerCounts[(Array.IndexOf(PlayerCounts, _config.PlayerCount) + 1) % PlayerCounts.Length];
+                    StartGame(_config with { PlayerCount = next }, 0, null);
                     break;
                 case Key.F:
                     _revealAll = !_revealAll;
@@ -212,7 +433,7 @@ public partial class Main : Node3D
 
         if (unit is not null && unit.OwnerId == _viewer) Select(unit.Id);
         else if (unit is not null && _state.VisibilityOf(_viewer).IsVisible(_state.Map.IndexOf(unit.Position)))
-            _hud.Toast($"Enemy {unit.Stats.Name} ({Palette.PlayerNames[unit.OwnerId]})");
+            _hud.Toast($"Enemy {unit.Stats.Name} ({GameConfig.PlayerNames[unit.OwnerId]})");
         else Select(null);
     }
 
@@ -229,10 +450,12 @@ public partial class Main : Node3D
         Select(null);
         FocusOnOwnUnits();
         RefreshAll();
-        _hud.Toast($"Viewing as {Palette.PlayerNames[_viewer]}");
+        _hud.Toast($"Viewing as {GameConfig.PlayerNames[_viewer]}");
     }
 
-    // ---- Selection ---------------------------------------------------------
+    // =======================================================================
+    // Selection
+    // =======================================================================
 
     private void Select(int? unitId)
     {
@@ -260,10 +483,19 @@ public partial class Main : Node3D
         UpdatePathPreview();
     }
 
-    // ---- Commands and events -----------------------------------------------
+    // =======================================================================
+    // Commands and events
+    // =======================================================================
 
+    /// <summary>Offline: run the command right here. Online: ask the server; the answer comes back as a command to apply.</summary>
     private void Submit(GameCommand command)
     {
+        if (_online)
+        {
+            _net!.Submit(command);
+            return;
+        }
+
         int turnBefore = _state.Turn;
         var result = _state.Execute(_viewer, command);
         if (!result.Ok)
@@ -283,8 +515,32 @@ public partial class Main : Node3D
                 _viewer = next.Id;
                 Select(null);
                 FocusOnOwnUnits();
-                _hud.Toast($"{Palette.PlayerNames[_viewer]}'s turn to plan");
+                _hud.Toast($"{GameConfig.PlayerNames[_viewer]}'s turn to plan");
             }
+        }
+
+        RefreshAll();
+    }
+
+    /// <summary>The server accepted a command (ours or someone else's): apply it to our copy and show what happened.</summary>
+    private void OnCommandApplied(LogEntry entry, uint serverChecksum)
+    {
+        if (!_gameStarted) return;
+
+        var result = _state.Execute(entry.PlayerId, entry.Command);
+        if (!result.Ok)
+        {
+            _hud.Toast("Out of sync with the server (it accepted a command we rejected).");
+            GD.PrintErr($"DESYNC: server accepted {CommandText.Format(entry)} but we rejected it: {result.Error}");
+            return;
+        }
+
+        foreach (var ev in result.Events) Present(ev);
+
+        if (_state.Checksum() != serverChecksum)
+        {
+            _hud.Toast("Out of sync with the server!");
+            GD.PrintErr($"DESYNC after {CommandText.Format(entry)}: ours {_state.Checksum()}, server {serverChecksum}");
         }
 
         RefreshAll();
@@ -310,15 +566,17 @@ public partial class Main : Node3D
         RefreshSelection();
         _hud.SetMapInfo(DescribeMap());
 
-        var ready = string.Join("   ", _state.Players.Select(p => $"{p.Name} {(p.Ready ? "[done]" : "[...]")}"));
-        _hud.SetTurnInfo($"Turn {_state.Turn}   -   viewing {Palette.PlayerNames[_viewer]}\n{ready}",
-            Palette.ForPlayer(_viewer), _state.Players[_viewer].Ready);
+        string Away(Player p) => _online && p.Id < _presence.Length && !_presence[p.Id] ? " (away)" : "";
+        var ready = string.Join("   ", _state.Players.Select(p => $"{p.Name} {(p.Ready ? "[done]" : "[...]")}{Away(p)}"));
+        string who = _online ? $"you are {GameConfig.PlayerNames[_viewer]}" : $"viewing {GameConfig.PlayerNames[_viewer]}";
+        _hud.SetTurnInfo($"Turn {_state.Turn}   -   {who}\n{ready}", Palette.ForPlayer(_viewer), _state.Players[_viewer].Ready);
     }
 
     private string DescribeMap()
     {
         var m = _state.Map;
-        string text = $"{_mapType}  -  seed {_seed}  -  {m.Width}x{m.Height}  -  {_playerCount} players";
+        string text = $"{_config.MapType}  -  seed {_config.Seed}  -  {m.Width}x{m.Height}  -  {_config.PlayerCount} players"
+                      + (_online ? "  -  online" : "");
         if (_state.Report is { } r)
         {
             text += $"\nland {r.LandFraction:P0}   start spread {r.StartQualitySpread:P0}   closest starts {r.MinStartDistance} apart   "
@@ -327,7 +585,9 @@ public partial class Main : Node3D
         return text;
     }
 
-    // ---- Picking -----------------------------------------------------------
+    // =======================================================================
+    // Picking
+    // =======================================================================
 
     /// <summary>Finds the hex under the cursor by marching along the camera ray until it dips below a tile's top.</summary>
     private HexCoord? PickTile(Vector2 screen)
@@ -346,17 +606,19 @@ public partial class Main : Node3D
         return null;
     }
 
-    // ---- Automated check hooks ---------------------------------------------
+    // =======================================================================
+    // Automated check hooks
+    // =======================================================================
 
     private void RunDemoScript()
     {
-        if (_frame == 6 && (_demoMove || _demoSwitch))
+        if (_gameFrames == 6 && (_demoMove || _demoSwitch))
         {
-            var unit = _state.Units.First(u => u.OwnerId == _viewer && u.Type == UnitType.Scout);
-            Select(unit.Id);
+            var unit = _state.Units.FirstOrDefault(u => u.OwnerId == _viewer && u.Type == UnitType.Scout);
+            if (unit is not null) Select(unit.Id);
         }
 
-        if (_frame == 10 && _demoMove && _selectedUnitId is { } id && _state.GetUnit(id) is { } scout)
+        if (_gameFrames == 10 && _demoMove && _selectedUnitId is { } id && _state.GetUnit(id) is { } scout)
         {
             var farthest = _state.ReachableTiles(scout)
                 .OrderByDescending(kv => kv.Key.DistanceTo(scout.Position))
@@ -364,13 +626,13 @@ public partial class Main : Node3D
             Submit(new MoveUnitCommand(id, farthest));
         }
 
-        if (_frame == 12 && _demoSwitch)
+        if (_gameFrames == 12 && _demoSwitch && !_online)
         {
             // Show the other player's view to prove fog is per player.
             SwitchViewer();
         }
 
-        if (_screenshotPath is not null && _frame == _screenshotFrame)
+        if (_screenshotPath is not null && _gameFrames == _screenshotFrame)
         {
             var image = GetViewport().GetTexture().GetImage();
             var error = image.SavePng(_screenshotPath);

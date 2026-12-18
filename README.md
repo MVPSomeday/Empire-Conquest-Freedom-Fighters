@@ -2,7 +2,7 @@
 
 A turn-based, Civ-style 4X strategy game for playing live with friends. War is the star: a separate tactical battle map, real supply lines, and alliances that form to stop a runaway leader and fall apart later.
 
-**Status:** early development. Milestone 1 ("walk the map") is in progress. There are no cities, combat or networking yet.
+**Status:** early development. Milestone 1 ("walk the map") is in progress. There are no cities or combat yet. Online play works for exploring: several people can connect to one server and move their units.
 
 See [DESIGN.md](DESIGN.md) for the full design: pillars, systems, milestones, and open questions.
 
@@ -14,7 +14,8 @@ See [DESIGN.md](DESIGN.md) for the full design: pillars, systems, milestones, an
 - Fixed-angle camera with pan and zoom
 - Fog of war, tracked per player
 - Land and sea units with movement costs and standing "go to" orders that continue over several turns
-- Two players in one window (hot-seat): `Tab` switches whose view you have
+- Two ways to play: offline in one window (hot-seat; `Tab` switches whose view you have), or online with a server and up to 8 players
+- Online games are server-authoritative: the server checks every command, and players who drop out can rejoin their seat and catch up
 
 ## Requirements
 
@@ -36,6 +37,22 @@ winget install --id Microsoft.DotNet.SDK.10
 Controls: left-click selects a unit, right-click moves it, WASD or middle-drag pans, the wheel zooms, `Tab` switches player, `Enter` ends the turn.
 
 Map controls: `R` new random map, `M` next map type (same seed), `P` change player count (2/4/6/8), `F` reveal the whole map (zoom out with the wheel to see all of it).
+
+## Play online
+
+**Easiest:** one person clicks "Host an online game" in the main menu. The game starts a server in the background and connects to it. Everyone else clicks "Join a game" and types the host's address. Each person gets the next free seat (Red, Blue, and so on). If you close the game and reopen it, you get your seat back.
+
+**Dedicated server** (a friend's always-on machine, no window needed):
+
+```powershell
+Godot_v4.8-stable_mono_win64_console.exe --headless --path game -- --server --port=7777 --type=continents --players=4 --seed=7
+```
+
+Then players join with that machine's address, e.g. `192.168.1.20` on the same network.
+
+**Playing over the internet:** the server needs UDP port 7777 reachable. Either forward that port on the host's router to the host's computer, or use a VPN tool such as Tailscale or ZeroTier, which avoids router setup. Dedicated hosting and a proper server browser come later.
+
+**Command-line shortcuts** (after the `--`): `--connect=host:port` joins straight away, `--offline` skips the menu, `--type=`, `--players=`, `--seed=` pick the map.
 
 ## Run the tests
 
@@ -63,13 +80,15 @@ The first command prints a summary table (40 seeds per row). The second draws on
 ```
 game/
   core/Hexfront.Core/     Game rules: hex math, map generation and balance analysis, pathfinding,
-                          units, fog of war, and the command system. No graphics, no networking.
+                          units, fog of war, the command system, and the multiplayer game host and
+                          command log. No graphics and no sockets, so it is easy to test.
   tests/                  Unit tests for the rules library.
   tools/Hexfront.MapLab/  Console tool that generates many maps and reports balance.
-  scripts/                The Godot 3D client (map view, units, camera, HUD, input).
+  scripts/                The Godot 3D client (map view, units, camera, HUD, input, main menu)
+                          and NetSession, the network layer that runs as server or client.
   scenes/Main.tscn        The one scene; everything else is built in code.
 ```
 
-The key design rule: **the server owns the rules.** Clients send commands (for example "move unit 14 to this hex"), the game state validates and applies them, and the result comes back as events. Today that all happens in one process. Later the same path runs over the network, so a dedicated server can host games.
+The key design rule: **the server owns the rules.** Clients send commands (for example "move unit 14 to this hex"), the game state validates and applies them, and the result comes back as events. Offline, that all happens in one process. Online, the server runs it and keeps a log of every accepted command. Clients rebuild the same game from the setup (map type, seed, player count) and replay the log, so everyone ends up in exactly the same state. The server also sends a checksum with each command, and a client that ever drifts out of sync says so on screen. Because the log is the whole game, joining late or rejoining is just "replay the log", and saved games and replays will work the same way.
 
 `Hexfront` is the working codename used inside the code.

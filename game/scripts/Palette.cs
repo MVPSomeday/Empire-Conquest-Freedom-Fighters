@@ -43,10 +43,7 @@ public static class Palette
         };
     }
 
-    public static readonly string[] PlayerNames =
-    {
-        "Red", "Blue", "Yellow", "Purple", "Orange", "Teal", "Pink", "White",
-    };
+    public static string[] PlayerNames => GameConfig.PlayerNames;
 
     public static readonly Color[] PlayerColors =
     {

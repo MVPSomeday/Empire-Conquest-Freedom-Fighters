@@ -11,6 +11,7 @@ public partial class Hud : CanvasLayer
     private Label _turnLabel = null!;
     private Label _selectionLabel = null!;
     private Label _mapLabel = null!;
+    private Label _help = null!;
     private Label _toast = null!;
     private Button _endTurn = null!;
     private Tween? _toastTween;
@@ -38,6 +39,7 @@ public partial class Hud : CanvasLayer
         help.Text = "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\n"
                   + "Tab: switch player    Enter: end turn    Esc: deselect\n"
                   + "R: new map    M: map type    P: player count    F: reveal whole map";
+        _help = help;
         help.Modulate = new Color(1, 1, 1, 0.8f);
         helpPanel.AddChild(Margin(help));
         helpPanel.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
@@ -78,6 +80,13 @@ public partial class Hud : CanvasLayer
     public void SetSelection(string text) => _selectionLabel.Text = text;
 
     public void SetMapInfo(string text) => _mapLabel.Text = text;
+
+    /// <summary>Online, you play one seat and the map is the server's, so the offline-only keys aren't shown.</summary>
+    public void SetOnline(bool online) => _help.Text = online
+        ? "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\nEnter: end turn    Esc: deselect"
+        : "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\n"
+          + "Tab: switch player    Enter: end turn    Esc: deselect\n"
+          + "R: new map    M: map type    P: player count    F: reveal whole map";
 
     public void Toast(string message)
     {

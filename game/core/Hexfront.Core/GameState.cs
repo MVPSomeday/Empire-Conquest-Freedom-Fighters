@@ -52,6 +52,29 @@ public sealed class GameState
     public List<HexCoord>? PathTo(Unit unit, HexCoord target) =>
         Pathfinder.FindPath(Map, unit.Stats.Domain, unit.Position, target, IsOccupied);
 
+    /// <summary>
+    /// A fingerprint of everything that matters in the state. Two machines that replayed the same commands must
+    /// get the same number; if they don't, they have drifted apart ("desync").
+    /// </summary>
+    public uint Checksum()
+    {
+        unchecked
+        {
+            uint h = 2166136261;
+            void Mix(int v) { h = (h ^ (uint)v) * 16777619; }
+
+            Mix(Turn);
+            foreach (var p in Players) Mix(p.Ready ? 1 : 0);
+            foreach (var u in _units.Values)
+            {
+                Mix(u.Id); Mix(u.OwnerId); Mix((int)u.Type);
+                Mix(u.Position.Q); Mix(u.Position.R); Mix(u.MovesLeft);
+                Mix(u.Destination?.Q ?? int.MinValue); Mix(u.Destination?.R ?? int.MinValue);
+            }
+            return h;
+        }
+    }
+
     // ---- Commands ----------------------------------------------------------
 
     public CommandResult Execute(int playerId, GameCommand command)

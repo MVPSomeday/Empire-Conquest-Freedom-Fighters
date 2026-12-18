@@ -29,6 +29,7 @@ A live-played, PvP-leaning Civ-style 4X for a friend group. War is the main even
 - **Architecture:**
   - Game rules operate only on a 2D hex grid of data. The 3D layer only displays it.
   - **Server-authoritative:** the server runs the rules, and clients send commands such as "unit 14 moves to hex (3,-2)".
+  - **Networking model (current):** the server keeps an ordered log of accepted commands. Clients rebuild the game from its setup and replay the log, checked by a state checksum. Simple, and it makes late joins, reconnects, saves and replays the same mechanism. Known limit: every client receives every player's commands, so hidden information (fog of war) is only hidden by the honest client. If cheating matters later, the server will send each player only what they can see. Transport is Godot's built-in ENet (UDP, port 7777).
   - Hosting: dedicated server run by a friend at home. Same design supports Steam lobbies later.
   - AI opponents run on the server against the same rules as human players.
 - **Art:** 3D low-poly. Source from free asset packs (e.g. Kenney, Quaternius), image-to-3D generation, or commissioned work. Start with placeholders (colored blocks); swap models later.
@@ -110,7 +111,7 @@ Everything above together is a multi-year project for a studio. Build in layers,
 
 ## 15. Milestones
 
-1. **Walk the map (first).** 3D hex map with terrain and elevation, fog of war, pan and zoom camera, selectable units with movement costs, server-authoritative with two clients seeing each other. No cities or combat.
+1. **Walk the map (first).** 3D hex map with terrain and elevation, fog of war, pan and zoom camera, selectable units with movement costs, server-authoritative with two clients seeing each other. No cities or combat. *Status: done. Online play works through a host or a dedicated headless server. Still to come within this milestone's spirit: seeing other players' units move in real time with fog rules applied on the server (today every client sees the full command log, so a modified client could peek at hidden moves).*
 2. **Cities and economy.** Found a city, physical growth, resources, production.
 3. **Tactical battle.** Separate battle map, unit types and counters, flanking.
 4. **Logistics.** Supply lines, fatigue, refits, sea and air transport.
