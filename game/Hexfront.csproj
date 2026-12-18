@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <!-- The rules library and its tests are separate projects; keep Godot from compiling them twice. -->
-    <Compile Remove="core/**;tests/**" />
+    <Compile Remove="core/**;tests/**;tools/**" />
     <ProjectReference Include="core/Hexfront.Core/Hexfront.Core.csproj" />
   </ItemGroup>
 

@@ -11,7 +11,7 @@ public partial class CameraRig : Node3D
 {
     private const float TiltDegrees = 55f;
     private const float MinDistance = 4f;
-    private const float MaxDistance = 38f;
+    private const float MaxDistance = 100f; // far enough to see a whole large map
 
     private Vector3 _focus;
     private Vector3 _targetFocus;

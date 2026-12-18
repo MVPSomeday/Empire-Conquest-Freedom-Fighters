@@ -10,6 +10,7 @@ public partial class Hud : CanvasLayer
 
     private Label _turnLabel = null!;
     private Label _selectionLabel = null!;
+    private Label _mapLabel = null!;
     private Label _toast = null!;
     private Button _endTurn = null!;
     private Tween? _toastTween;
@@ -22,9 +23,12 @@ public partial class Hud : CanvasLayer
         _turnLabel = MakeLabel(20);
         _selectionLabel = MakeLabel(16);
         _selectionLabel.Modulate = new Color(0.82f, 0.9f, 1f);
+        _mapLabel = MakeLabel(14);
+        _mapLabel.Modulate = new Color(0.8f, 0.95f, 0.8f);
         var box = new VBoxContainer();
         box.AddChild(_turnLabel);
         box.AddChild(_selectionLabel);
+        box.AddChild(_mapLabel);
         topPanel.AddChild(Margin(box));
         AddChild(topPanel);
 
@@ -32,7 +36,8 @@ public partial class Hud : CanvasLayer
         var helpPanel = MakePanel();
         var help = MakeLabel(14);
         help.Text = "Left-click: select    Right-click: move    WASD / middle-drag: pan    Wheel: zoom\n"
-                  + "Tab: switch player    Enter: end turn    Esc: deselect    R: new map";
+                  + "Tab: switch player    Enter: end turn    Esc: deselect\n"
+                  + "R: new map    M: map type    P: player count    F: reveal whole map";
         help.Modulate = new Color(1, 1, 1, 0.8f);
         helpPanel.AddChild(Margin(help));
         helpPanel.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
@@ -71,6 +76,8 @@ public partial class Hud : CanvasLayer
     }
 
     public void SetSelection(string text) => _selectionLabel.Text = text;
+
+    public void SetMapInfo(string text) => _mapLabel.Text = text;
 
     public void Toast(string message)
     {

@@ -3,11 +3,11 @@ namespace Hexfront.Core;
 public static class GameSetup
 {
     /// <summary>Creates a fresh game: generates the map, places each player's starting units.</summary>
-    public static GameState NewGame(int seed, int width, int height, IReadOnlyList<string> playerNames)
+    public static GameState NewGame(MapSettings settings, IReadOnlyList<string> playerNames)
     {
-        var generated = MapGenerator.Generate(seed, width, height, playerNames.Count);
+        var generated = MapGenerator.Generate(settings with { PlayerCount = playerNames.Count });
         var players = playerNames.Select((name, i) => new Player(i, name)).ToList();
-        var state = new GameState(generated.Map, players);
+        var state = new GameState(generated.Map, players) { Report = generated.Report };
 
         for (int i = 0; i < players.Count && i < generated.StartPositions.Count; i++)
             PlaceStartingUnits(state, i, generated.StartPositions[i]);
@@ -20,7 +20,7 @@ public static class GameSetup
     {
         var landSpots = start.Range(2)
             .Where(h => state.Map.Contains(h)
-                        && TerrainInfo.MoveCost(state.Map[h].Terrain, UnitDomain.Land) > 0
+                        && TerrainInfo.MoveCost(state.Map[h], UnitDomain.Land) != TerrainInfo.Impassable
                         && state.UnitAt(h) is null)
             .OrderBy(h => h.DistanceTo(start))
             .ThenBy(h => h.R)
@@ -34,6 +34,7 @@ public static class GameSetup
         var seaSpot = start.Range(5)
             .Where(h => state.Map.Contains(h)
                         && state.Map[h].Terrain == Terrain.Coast
+                        && state.Map[h].Feature == Feature.None
                         && state.UnitAt(h) is null)
             .OrderBy(h => h.DistanceTo(start))
             .ThenBy(h => h.R)

@@ -22,13 +22,13 @@ public partial class UnitView : Node3D
     {
         var tile = _state.Map[h];
         // Ships ride on the water surface; everyone else stands on the top of their tile.
-        return MapView.TopY(tile) + (TerrainInfo.IsWater(tile.Terrain) ? 0.04f : 0.02f);
+        return MapView.TopY(tile) + (tile.IsWater ? 0.04f : 0.02f);
     }
 
     private Vector3 NodePosition(HexCoord h) => MapView.WorldPos(h, GroundY(h));
 
     /// <summary>Brings the drawn units in line with the game state, hiding what this player can't see.</summary>
-    public void Refresh(int viewerId)
+    public void Refresh(int viewerId, bool revealAll = false)
     {
         var alive = _state.Units.ToDictionary(u => u.Id);
 
@@ -50,7 +50,7 @@ public partial class UnitView : Node3D
             }
 
             if (!_animating.Contains(unit.Id)) node.Position = NodePosition(unit.Position);
-            node.Visible = unit.OwnerId == viewerId || vis.IsVisible(_state.Map.IndexOf(unit.Position));
+            node.Visible = revealAll || unit.OwnerId == viewerId || vis.IsVisible(_state.Map.IndexOf(unit.Position));
         }
     }
 

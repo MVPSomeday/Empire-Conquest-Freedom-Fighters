@@ -1,18 +1,5 @@
 namespace Hexfront.Core;
 
-/// <summary>One map tile. Height is a small integer level the 3D client turns into elevation.</summary>
-public struct Tile
-{
-    public Terrain Terrain;
-    public byte Height;
-
-    public Tile(Terrain terrain, byte height)
-    {
-        Terrain = terrain;
-        Height = height;
-    }
-}
-
 /// <summary>A rectangular grid of hexes. Hex coordinates are axial; storage is by offset (col, row).</summary>
 public sealed class GameMap
 {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -152,7 +152,7 @@ void fragment() {
 
             // A little per-tile variation so large flat areas don't look dead.
             float variation = ((i * 2654435761u) >> 20 & 0xFF) / 255f * 0.07f - 0.035f;
-            var baseColor = Palette.TerrainColor(tile.Terrain);
+            var baseColor = Palette.TileColor(tile);
             baseColor = new Color(baseColor.R + variation, baseColor.G + variation, baseColor.B + variation);
             var centerColor = baseColor * 1.06f;
             var edgeColor = baseColor * 0.90f;
@@ -198,15 +198,44 @@ void fragment() {
         return st.Commit();
     }
 
-    // ---- Trees and mountains -----------------------------------------------
+    // ---- Trees, mountains and other props ----------------------------------
+
+    /// <summary>A kind of small prop (tree, jungle bush, peak...) that gets drawn many times.</summary>
+    private sealed class Prop
+    {
+        public readonly Mesh Mesh;
+        public readonly Color Tint;
+        public readonly float Height;
+        public readonly List<(Transform3D Xform, Vector2 Uv)> Items = new();
+
+        public Prop(Mesh mesh, Color tint, float height)
+        {
+            Mesh = mesh;
+            Tint = tint;
+            Height = height;
+        }
+
+        /// <summary>Adds one at <paramref name="origin"/> plus a sideways offset, standing on the ground.</summary>
+        public void Add(Vector3 origin, float dx, float dz, float scale, Vector2 uv, float lift = 0f, float yaw = 0f)
+        {
+            var basis = Basis.FromScale(Vector3.One * scale).Rotated(Vector3.Up, yaw);
+            var pos = origin + new Vector3(dx, lift + Height * scale / 2f, dz);
+            Items.Add((new Transform3D(basis, pos), uv));
+        }
+    }
 
     private void BuildDecorations(GameMap map)
     {
-        var trees = new List<(Transform3D Xform, Vector2 Uv)>();
-        var peaks = new List<(Transform3D Xform, Vector2 Uv)>();
+        const float treeH = 0.46f, peakH = 1.15f, capH = 0.38f, iceH = 0.14f, coralH = 0.30f, pondH = 0.03f, bushH = 0.36f;
 
-        const float treeHeight = 0.46f;
-        const float peakHeight = 1.15f;
+        var trees = new Prop(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.17f, Height = treeH, RadialSegments = 6, Rings = 1 }, new Color(0.09f, 0.33f, 0.12f), treeH);
+        var bushes = new Prop(new SphereMesh { Radius = 0.21f, Height = bushH, RadialSegments = 8, Rings = 4 }, new Color(0.03f, 0.27f, 0.09f), bushH);
+        var peaks = new Prop(new CylinderMesh { TopRadius = 0.03f, BottomRadius = 0.52f, Height = peakH, RadialSegments = 6, Rings = 1 }, new Color(0.40f, 0.38f, 0.37f), peakH);
+        var caps = new Prop(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.17f, Height = capH, RadialSegments = 6, Rings = 1 }, new Color(0.96f, 0.97f, 1.0f), capH);
+        var ice = new Prop(new CylinderMesh { TopRadius = 0.50f, BottomRadius = 0.56f, Height = iceH, RadialSegments = 6, Rings = 1 }, new Color(0.84f, 0.93f, 0.98f), iceH);
+        var coral = new Prop(new CylinderMesh { TopRadius = 0.02f, BottomRadius = 0.13f, Height = coralH, RadialSegments = 5, Rings = 1 }, new Color(0.95f, 0.50f, 0.45f), coralH);
+        var ponds = new Prop(new CylinderMesh { TopRadius = 0.36f, BottomRadius = 0.36f, Height = pondH, RadialSegments = 10, Rings = 1 }, new Color(0.18f, 0.58f, 0.85f), pondH);
+        var bog = new Prop(new CylinderMesh { TopRadius = 0.30f, BottomRadius = 0.30f, Height = pondH, RadialSegments = 8, Rings = 1 }, new Color(0.14f, 0.34f, 0.36f), pondH);
 
         for (int i = 0; i < map.TileCount; i++)
         {
@@ -214,32 +243,62 @@ void fragment() {
             var tile = map.GetByIndex(i);
             var uv = FogUv(map, h);
             var origin = WorldPos(h, TopY(tile));
+            float jitter = ((i * 31) % 5) * 0.08f;
 
-            if (tile.Terrain == Terrain.Forest)
-            {
-                var offsets = new[] { new Vector2(-0.30f, 0.12f), new Vector2(0.28f, 0.18f), new Vector2(0.02f, -0.30f) };
-                for (int t = 0; t < offsets.Length; t++)
-                {
-                    float scale = 0.85f + ((i * 31 + t * 17) % 5) * 0.08f;
-                    var pos = origin + new Vector3(offsets[t].X, treeHeight * scale / 2f, offsets[t].Y);
-                    trees.Add((new Transform3D(Basis.FromScale(Vector3.One * scale), pos), uv));
-                }
-            }
-            else if (tile.Terrain == Terrain.Mountains)
+            if (tile.Landform == Landform.Mountains)
             {
                 float big = 1f + (i % 3) * 0.12f;
-                peaks.Add((new Transform3D(Basis.FromScale(Vector3.One * big), origin + new Vector3(0, peakHeight * big / 2f, 0)), uv));
-                var small = 0.55f;
-                peaks.Add((new Transform3D(Basis.FromScale(Vector3.One * small), origin + new Vector3(0.38f, peakHeight * small / 2f, 0.2f)), uv));
+                peaks.Add(origin, 0, 0, big, uv);
+                caps.Add(origin, 0, 0, big, uv, lift: peakH * big - capH * big * 0.55f);
+                peaks.Add(origin, 0.38f, 0.2f, 0.55f, uv);
+                continue;
             }
+
+            switch (tile.Feature)
+            {
+                case Feature.Forest:
+                    trees.Add(origin, -0.30f, 0.12f, 0.85f + jitter, uv);
+                    trees.Add(origin, 0.28f, 0.18f, 0.9f + jitter, uv);
+                    trees.Add(origin, 0.02f, -0.30f, 0.8f + jitter, uv);
+                    break;
+
+                case Feature.Jungle:
+                    bushes.Add(origin, -0.32f, 0.10f, 0.9f + jitter, uv);
+                    bushes.Add(origin, 0.30f, 0.14f, 1.0f + jitter, uv);
+                    bushes.Add(origin, 0.04f, -0.32f, 0.9f + jitter, uv);
+                    bushes.Add(origin, -0.05f, 0.34f, 0.75f + jitter, uv);
+                    trees.Add(origin, 0.0f, 0.0f, 1.2f + jitter, uv);
+                    break;
+
+                case Feature.Marsh:
+                    bog.Add(origin, -0.25f, 0.1f, 1f, uv, lift: 0.01f);
+                    bog.Add(origin, 0.28f, -0.18f, 0.8f, uv, lift: 0.01f);
+                    break;
+
+                case Feature.Oasis:
+                    ponds.Add(origin, 0, 0, 1f, uv, lift: 0.01f);
+                    trees.Add(origin, 0.34f, 0.2f, 1.1f, uv);
+                    trees.Add(origin, -0.3f, -0.22f, 0.9f, uv);
+                    break;
+
+                case Feature.Ice:
+                    ice.Add(origin, 0, 0, 1f, uv, lift: 0.0f, yaw: (i % 6) * 0.5f);
+                    ice.Add(origin, 0.25f, 0.2f, 0.5f, uv, lift: iceH * 0.9f);
+                    break;
+
+                case Feature.Reef:
+                    coral.Add(origin, -0.25f, 0.1f, 0.9f, uv);
+                    coral.Add(origin, 0.22f, -0.15f, 1.1f, uv);
+                    coral.Add(origin, 0.05f, 0.3f, 0.7f, uv);
+                    break;
+            }
+
+            // Tundra forests get a few trees too (the Forest feature case above handles them).
         }
 
-        AddDecorationSet(trees, new CylinderMesh { TopRadius = 0f, BottomRadius = 0.17f, Height = treeHeight, RadialSegments = 6, Rings = 1 },
-            new Color(0.09f, 0.33f, 0.12f));
-        AddDecorationSet(peaks, new CylinderMesh { TopRadius = 0.03f, BottomRadius = 0.52f, Height = peakHeight, RadialSegments = 6, Rings = 1 },
-            new Color(0.40f, 0.38f, 0.37f));
+        foreach (var prop in new[] { trees, bushes, peaks, caps, ice, coral, ponds, bog })
+            AddDecorationSet(prop.Items, prop.Mesh, prop.Tint);
     }
-
     private void AddDecorationSet(List<(Transform3D Xform, Vector2 Uv)> items, Mesh mesh, Color tint)
     {
         if (items.Count == 0) return;
@@ -262,12 +321,13 @@ void fragment() {
 
     // ---- Fog of war --------------------------------------------------------
 
-    public void UpdateFog(PlayerVisibility vis)
+    /// <param name="revealAll">Debug view: show the whole map as if every tile were in sight.</param>
+    public void UpdateFog(PlayerVisibility vis, bool revealAll = false)
     {
         var map = _state.Map;
         for (int i = 0; i < map.TileCount; i++)
         {
-            float v = vis.IsVisible(i) ? FogVisible : vis.IsExplored(i) ? FogExplored : FogUnexplored;
+            float v = revealAll || vis.IsVisible(i) ? FogVisible : vis.IsExplored(i) ? FogExplored : FogUnexplored;
             _fogImage.SetPixel(i % map.Width, i / map.Width, new Color(v, v, v));
         }
         _fogTexture.Update(_fogImage);

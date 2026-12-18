@@ -1,4 +1,4 @@
-namespace Hexfront.Core;
+﻿namespace Hexfront.Core;
 
 /// <summary>
 /// The authoritative state of one game. All changes go through <see cref="Execute"/>, which validates the
@@ -13,6 +13,9 @@ public sealed class GameState
     public GameMap Map { get; }
     public IReadOnlyList<Player> Players { get; }
     public int Turn { get; private set; } = 1;
+
+    /// <summary>How the map turned out (fairness numbers). Null for hand-built test maps.</summary>
+    public MapReport? Report { get; init; }
 
     public IEnumerable<Unit> Units => _units.Values;
 
@@ -75,8 +78,8 @@ public sealed class GameState
         if (!VisibilityOf(playerId).IsExplored(Map.IndexOf(cmd.Target)))
             return CommandResult.Fail("You haven't explored that tile.");
 
-        if (TerrainInfo.MoveCost(Map[cmd.Target].Terrain, unit.Stats.Domain) == TerrainInfo.Impassable)
-            return CommandResult.Fail($"A {unit.Stats.Name} can't enter {TerrainInfo.DisplayName(Map[cmd.Target].Terrain)}.");
+        if (TerrainInfo.MoveCost(Map[cmd.Target], unit.Stats.Domain) == TerrainInfo.Impassable)
+            return CommandResult.Fail($"A {unit.Stats.Name} can't enter {TerrainInfo.DisplayName(Map[cmd.Target])}.");
         if (IsOccupied(cmd.Target)) return CommandResult.Fail("Another unit is on that tile.");
         if (PathTo(unit, cmd.Target) is null) return CommandResult.Fail("There's no route there.");
 
@@ -131,7 +134,7 @@ public sealed class GameState
         foreach (var step in path)
         {
             if (unit.MovesLeft <= 0) break;
-            int cost = TerrainInfo.MoveCost(Map[step].Terrain, unit.Stats.Domain);
+            int cost = TerrainInfo.MoveCost(Map[step], unit.Stats.Domain);
             unit.MovesLeft = Math.Max(0, unit.MovesLeft - cost);
             unit.Position = step;
             travelled.Add(step);
@@ -154,7 +157,7 @@ public sealed class GameState
         foreach (var unit in _units.Values)
         {
             if (unit.OwnerId != playerId) continue;
-            int radius = unit.Stats.Vision + TerrainInfo.VisionBonus(Map[unit.Position].Terrain);
+            int radius = unit.Stats.Vision + TerrainInfo.VisionBonus(Map[unit.Position]);
             foreach (var h in unit.Position.Range(radius))
                 if (Map.Contains(h)) vis.Reveal(Map.IndexOf(h));
         }

@@ -1,4 +1,4 @@
-namespace Hexfront.Core;
+﻿namespace Hexfront.Core;
 
 public static class Pathfinder
 {
@@ -27,7 +27,7 @@ public static class Pathfinder
             {
                 if (!CanEnter(map, domain, next, isBlocked)) continue;
 
-                int step = TerrainInfo.MoveCost(map[next].Terrain, domain);
+                int step = TerrainInfo.MoveCost(map[next], domain);
                 int newCost = cost[current] + step;
                 if (cost.TryGetValue(next, out int known) && known <= newCost) continue;
 
@@ -61,7 +61,7 @@ public static class Pathfinder
             {
                 if (!CanEnter(map, domain, next, isBlocked)) continue;
 
-                int step = TerrainInfo.MoveCost(map[next].Terrain, domain);
+                int step = TerrainInfo.MoveCost(map[next], domain);
                 int newSpent = Math.Min(movesLeft, currentSpent + step);
                 if (spent.TryGetValue(next, out int known) && known <= newSpent) continue;
 
@@ -76,7 +76,7 @@ public static class Pathfinder
 
     private static bool CanEnter(GameMap map, UnitDomain domain, HexCoord h, Func<HexCoord, bool> isBlocked) =>
         map.Contains(h)
-        && TerrainInfo.MoveCost(map[h].Terrain, domain) != TerrainInfo.Impassable
+        && TerrainInfo.MoveCost(map[h], domain) != TerrainInfo.Impassable
         && !isBlocked(h);
 
     private static List<HexCoord> Rebuild(Dictionary<HexCoord, HexCoord> cameFrom, HexCoord start, HexCoord goal)

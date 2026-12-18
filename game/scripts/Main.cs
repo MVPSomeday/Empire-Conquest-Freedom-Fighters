@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -13,9 +13,7 @@ namespace Hexfront;
 /// </summary>
 public partial class Main : Node3D
 {
-    private const int MapWidth = 64;
-    private const int MapHeight = 40;
-    private static readonly string[] PlayerNames = { "Red", "Blue" };
+    private static readonly int[] PlayerCounts = { 2, 4, 6, 8 };
 
     private GameState _state = null!;
     private MapView _map = null!;
@@ -24,6 +22,9 @@ public partial class Main : Node3D
     private Hud _hud = null!;
 
     private int _seed;
+    private MapType _mapType = MapType.Continents;
+    private int _playerCount = 2;
+    private bool _revealAll;
     private int _viewer;
     private int? _selectedUnitId;
     private HexCoord? _hover;
@@ -34,6 +35,7 @@ public partial class Main : Node3D
     private int _screenshotFrame = 40;
     private bool _demoMove;
     private bool _demoSwitch;
+    private bool _demoCenter;
     private float? _demoDistance;
     private int _frame;
 
@@ -63,6 +65,10 @@ public partial class Main : Node3D
             else if (arg.StartsWith("--screenshot=")) _screenshotPath = arg["--screenshot=".Length..];
             else if (arg.StartsWith("--frames=")) _screenshotFrame = int.Parse(arg["--frames=".Length..]);
             else if (arg.StartsWith("--distance=")) _demoDistance = float.Parse(arg["--distance=".Length..], System.Globalization.CultureInfo.InvariantCulture);
+            else if (arg.StartsWith("--type=")) _mapType = Enum.Parse<MapType>(arg["--type=".Length..], ignoreCase: true);
+            else if (arg.StartsWith("--players=")) _playerCount = int.Parse(arg["--players=".Length..]);
+            else if (arg == "--reveal") _revealAll = true;
+            else if (arg == "--center") _demoCenter = true;
             else if (arg == "--demo-move") _demoMove = true;
             else if (arg == "--demo-switch") _demoSwitch = true;
         }
@@ -88,7 +94,7 @@ public partial class Main : Node3D
         RotationDegrees = new Vector3(-52f, -35f, 0f),
         LightEnergy = 1.15f,
         ShadowEnabled = true,
-        DirectionalShadowMaxDistance = 70f,
+        DirectionalShadowMaxDistance = 120f,
     };
 
     private void StartNewGame(int seed)
@@ -101,7 +107,7 @@ public partial class Main : Node3D
         _map?.QueueFree();
         _units?.QueueFree();
 
-        _state = GameSetup.NewGame(seed, MapWidth, MapHeight, PlayerNames);
+        _state = GameSetup.NewGame(MapSettings.ForPlayers(_mapType, seed, _playerCount), Palette.PlayerNames.Take(_playerCount).ToList());
 
         _map = new MapView { Name = "Map" };
         AddChild(_map);
@@ -116,6 +122,7 @@ public partial class Main : Node3D
 
         _viewer = 0;
         FocusOnOwnUnits();
+        if (_demoCenter) _rig.FocusOn((new Vector3(min.X, 0, min.Y) + new Vector3(max.X, 0, max.Y)) / 2f);
         _rig.SetDistance(_demoDistance ?? 13f);
 
         RefreshAll();
@@ -181,6 +188,19 @@ public partial class Main : Node3D
                 case Key.KpEnter: Submit(new EndTurnCommand()); break;
                 case Key.Escape: Select(null); break;
                 case Key.R: StartNewGame((int)(Time.GetTicksMsec() % 100000)); break;
+                case Key.M:
+                    _mapType = (MapType)(((int)_mapType + 1) % Enum.GetValues<MapType>().Length);
+                    StartNewGame(_seed); // same seed, so you can compare map types side by side
+                    break;
+                case Key.P:
+                    _playerCount = PlayerCounts[(Array.IndexOf(PlayerCounts, _playerCount) + 1) % PlayerCounts.Length];
+                    StartNewGame(_seed);
+                    break;
+                case Key.F:
+                    _revealAll = !_revealAll;
+                    RefreshAll();
+                    _hud.Toast(_revealAll ? "Whole map revealed (debug)" : "Fog of war restored");
+                    break;
             }
         }
     }
@@ -192,7 +212,7 @@ public partial class Main : Node3D
 
         if (unit is not null && unit.OwnerId == _viewer) Select(unit.Id);
         else if (unit is not null && _state.VisibilityOf(_viewer).IsVisible(_state.Map.IndexOf(unit.Position)))
-            _hud.Toast($"Enemy {unit.Stats.Name} ({PlayerNames[unit.OwnerId]})");
+            _hud.Toast($"Enemy {unit.Stats.Name} ({Palette.PlayerNames[unit.OwnerId]})");
         else Select(null);
     }
 
@@ -209,7 +229,7 @@ public partial class Main : Node3D
         Select(null);
         FocusOnOwnUnits();
         RefreshAll();
-        _hud.Toast($"Viewing as {PlayerNames[_viewer]}");
+        _hud.Toast($"Viewing as {Palette.PlayerNames[_viewer]}");
     }
 
     // ---- Selection ---------------------------------------------------------
@@ -228,7 +248,7 @@ public partial class Main : Node3D
         {
             _map.ShowReachable(_state.ReachableTiles(unit).Keys);
             var tile = _state.Map[unit.Position];
-            _hud.SetSelection($"{unit.Stats.Name}   moves {unit.MovesLeft}/{unit.Stats.MaxMoves}   on {TerrainInfo.DisplayName(tile.Terrain)}"
+            _hud.SetSelection($"{unit.Stats.Name}   moves {unit.MovesLeft}/{unit.Stats.MaxMoves}   on {TerrainInfo.DisplayName(tile)}"
                               + (unit.Destination is { } d ? $"   heading to {d}" : ""));
         }
         else
@@ -263,7 +283,7 @@ public partial class Main : Node3D
                 _viewer = next.Id;
                 Select(null);
                 FocusOnOwnUnits();
-                _hud.Toast($"{PlayerNames[_viewer]}'s turn to plan");
+                _hud.Toast($"{Palette.PlayerNames[_viewer]}'s turn to plan");
             }
         }
 
@@ -285,13 +305,26 @@ public partial class Main : Node3D
 
     private void RefreshAll()
     {
-        _map.UpdateFog(_state.VisibilityOf(_viewer));
-        _units.Refresh(_viewer);
+        _map.UpdateFog(_state.VisibilityOf(_viewer), _revealAll);
+        _units.Refresh(_viewer, _revealAll);
         RefreshSelection();
+        _hud.SetMapInfo(DescribeMap());
 
         var ready = string.Join("   ", _state.Players.Select(p => $"{p.Name} {(p.Ready ? "[done]" : "[...]")}"));
-        _hud.SetTurnInfo($"Turn {_state.Turn}   -   viewing {PlayerNames[_viewer]}\n{ready}",
+        _hud.SetTurnInfo($"Turn {_state.Turn}   -   viewing {Palette.PlayerNames[_viewer]}\n{ready}",
             Palette.ForPlayer(_viewer), _state.Players[_viewer].Ready);
+    }
+
+    private string DescribeMap()
+    {
+        var m = _state.Map;
+        string text = $"{_mapType}  -  seed {_seed}  -  {m.Width}x{m.Height}  -  {_playerCount} players";
+        if (_state.Report is { } r)
+        {
+            text += $"\nland {r.LandFraction:P0}   start spread {r.StartQualitySpread:P0}   closest starts {r.MinStartDistance} apart   "
+                    + (r.IsBalanced ? "balanced" : "UNBALANCED: " + string.Join("; ", r.Problems));
+        }
+        return text;
     }
 
     // ---- Picking -----------------------------------------------------------

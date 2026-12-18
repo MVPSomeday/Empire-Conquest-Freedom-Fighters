@@ -41,9 +41,14 @@ A live-played, PvP-leaning Civ-style 4X for a friend group. War is the main even
 
 ## 6. Map
 
-- Hex grid with generated terrain, elevation, rivers, resources, and fog of war.
-- Randomised per game with settings for size and water level.
+- Hex grid with generated terrain, elevation, and fog of war. Rivers and resources are not built yet (planned once cities and supply show what the map needs).
 - Continents separated by sea, so naval and air transport matter.
+
+**Terrain (current, modeled on Civ 6).** Each tile has a base terrain (Grassland, Plains, Desert, Tundra, Snow, Coast, Ocean, Lake), a landform (Flat, Hills, Mountains), and an optional feature (Forest, Jungle, Marsh, Oasis, Reef, Ice). Movement costs follow Civ 6 (flat 1, hills and woods 2, mountains impassable). Food/production yields are an approximation of Civ 6's and live in one table (`TerrainInfo.Yield`) for easy tuning.
+
+**Map types (current).** Pangaea, Continents, Archipelago, Inland Sea. Maps are generated from a seed and are identical on every machine. Poles are snow caps with sea ice; climate bands (jungle at the equator, desert belt, tundra toward the poles) come from latitude and rainfall.
+
+**Balance.** Start positions are chosen to be fair: players are spread over landmasses in proportion to size, starts have similar quality (food and production within 3 tiles, coast access), they're well apart, and each gets a similar amount of nearby land. `tools/Hexfront.MapLab` generates hundreds of maps and prints these numbers. Currently about 99% of generated maps pass the fairness limits (see `MapAnalyzer`).
 
 ## 7. Cities
 
