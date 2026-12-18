@@ -1,0 +1,23 @@
+; Engine configuration file.
+; Hexfront is a working codename for the game.
+
+config_version=5
+
+[application]
+
+config/name="Hexfront"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+
+[dotnet]
+
+project/assembly_name="Hexfront"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
