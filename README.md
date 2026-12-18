@@ -52,7 +52,14 @@ Then players join with that machine's address, e.g. `192.168.1.20` on the same n
 
 **Playing over the internet:** the server needs UDP port 7777 reachable. Either forward that port on the host's router to the host's computer, or use a VPN tool such as Tailscale or ZeroTier, which avoids router setup. Dedicated hosting and a proper server browser come later.
 
-**Command-line shortcuts** (after the `--`): `--connect=host:port` joins straight away, `--offline` skips the menu, `--type=`, `--players=`, `--seed=` pick the map.
+**Command-line shortcuts** (after the `--`): `--connect=host:port` joins straight away, `--offline` skips the menu, `--continue` resumes the offline autosave, `--load=file` makes a server resume a save, `--type=`, `--players=`, `--seed=` pick the map.
+
+## Saving and loading
+
+- **Offline:** the game saves itself after every command. Use "Continue offline game" on the main menu to pick up where you left off. `F5` saves to a quick-save slot and `F9` loads it.
+- **Online:** the server saves after every command and whenever someone takes a seat. On the main menu, "Host your last online game again" resumes the most recent one, and players get their old seats back when they rejoin. For a dedicated server, pass `--load=<path to a .hexsave file>`; it keeps saving into that same file.
+
+Saves are small text files in Godot's user folder: `%APPDATA%\Godot\app_userdata\Hexfront\saves`. A save is just the game's setup plus every command played, and loading replays them. That means a save only loads on the version of the rules it was made with. If a later change to the rules breaks an old save, loading says so instead of loading something wrong.
 
 ## Run the tests
 

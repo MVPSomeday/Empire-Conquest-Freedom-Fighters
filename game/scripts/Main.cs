@@ -52,7 +52,10 @@ public partial class Main : Node3D
     private bool _serverMode;
     private int _port = NetSession.DefaultPort;
     private string? _connectArg;
+    private string? _loadArg;
     private bool _offlineArg;
+    private bool _continueArg;
+    private readonly List<LogEntry> _offlineLog = new();
     private MapType _argType = MapType.Continents;
     private int _argPlayers = 2;
     private int _argSeed;
@@ -94,6 +97,10 @@ public partial class Main : Node3D
             ParseAddress(_connectArg, out string host, out int port);
             Connect(host, port, retries: 0);
         }
+        else if (_continueArg)
+        {
+            LoadOffline(SaveStore.OfflineAutosavePath);
+        }
         else if (_offlineArg || _screenshotPath is not null)
         {
             StartGame(new GameConfig(_argType, _argSeed, _argPlayers), viewer: 0, replay: null);
@@ -114,7 +121,9 @@ public partial class Main : Node3D
             else if (arg.StartsWith("--port=")) _port = int.Parse(Value("--port="), CultureInfo.InvariantCulture);
             else if (arg.StartsWith("--connect=")) _connectArg = Value("--connect=");
             else if (arg.StartsWith("--token=")) _tokenOverride = Value("--token=");
+            else if (arg.StartsWith("--load=")) _loadArg = Value("--load=");
             else if (arg == "--offline") _offlineArg = true;
+            else if (arg == "--continue") _continueArg = true;
             else if (arg.StartsWith("--seed=")) _argSeed = int.Parse(Value("--seed="), CultureInfo.InvariantCulture);
             else if (arg.StartsWith("--type=")) _argType = Enum.Parse<MapType>(Value("--type="), ignoreCase: true);
             else if (arg.StartsWith("--players=")) _argPlayers = int.Parse(Value("--players="), CultureInfo.InvariantCulture);
@@ -170,8 +179,24 @@ public partial class Main : Node3D
         _net = new NetSession { Name = "Net" };
         AddChild(_net);
 
-        var config = new GameConfig(_argType, _argSeed, Math.Clamp(_argPlayers, 1, GameConfig.MaxPlayers));
-        var error = _net.StartServer(_port, config);
+        Error error;
+        if (_loadArg is not null)
+        {
+            var save = SaveStore.Read(_loadArg, out var problem);
+            if (save is null)
+            {
+                GD.PrintErr($"[server] can't load {_loadArg}: {problem}");
+                GetTree().Quit(1);
+                return;
+            }
+            error = _net.StartServer(_port, _loadArg, restore: save); // keep saving into the same file
+        }
+        else
+        {
+            var config = new GameConfig(_argType, _argSeed, Math.Clamp(_argPlayers, 1, GameConfig.MaxPlayers));
+            error = _net.StartServer(_port, SaveStore.NewOnlinePath(), newGame: config);
+        }
+
         if (error != Error.Ok)
         {
             GD.PrintErr($"[server] couldn't start on port {_port}: {error}");
@@ -189,6 +214,18 @@ public partial class Main : Node3D
         AddChild(_menu);
 
         _menu.PlayOffline += config => StartGame(config, viewer: 0, replay: null);
+        _menu.ContinueOffline += () => LoadOffline(SaveStore.OfflineAutosavePath);
+        _menu.HostSaved += (path, port) =>
+        {
+            if (SaveStore.Read(path, out var problem) is null)
+            {
+                _menu.SetStatus(problem ?? "Couldn't load that save.");
+                return;
+            }
+            _menu.SetStatus("Resuming your game...");
+            StartLocalServer(null, port, path);
+            Connect("127.0.0.1", port, retries: 8);
+        };
         _menu.Join += (host, port) =>
         {
             _menu.SetStatus($"Connecting to {host}:{port}...");
@@ -197,13 +234,13 @@ public partial class Main : Node3D
         _menu.Host += (config, port) =>
         {
             _menu.SetStatus("Starting your game...");
-            StartLocalServer(config, port);
+            StartLocalServer(config, port, null);
             Connect("127.0.0.1", port, retries: 8); // the server needs a moment to come up
         };
     }
 
-    /// <summary>Runs a second copy of this program in the background as a headless server.</summary>
-    private void StartLocalServer(GameConfig config, int port)
+    /// <summary>Runs a second copy of this program in the background as a headless server: a new game, or a saved one.</summary>
+    private void StartLocalServer(GameConfig? config, int port, string? loadPath)
     {
         var args = new List<string>();
         if (OS.HasFeature("editor"))
@@ -211,13 +248,17 @@ public partial class Main : Node3D
             args.Add("--path");
             args.Add(ProjectSettings.GlobalizePath("res://"));
         }
-        args.AddRange(new[]
+        args.AddRange(new[] { "--headless", "--", "--server", $"--port={port}" });
+        if (loadPath is not null)
         {
-            "--headless", "--",
-            "--server", $"--port={port}",
-            $"--type={config.MapType}", $"--players={config.PlayerCount}",
-            $"--seed={config.Seed.ToString(CultureInfo.InvariantCulture)}",
-        });
+            args.Add($"--load={ProjectSettings.GlobalizePath(loadPath)}");
+        }
+        else
+        {
+            args.Add($"--type={config!.MapType}");
+            args.Add($"--players={config.PlayerCount}");
+            args.Add($"--seed={config.Seed.ToString(CultureInfo.InvariantCulture)}");
+        }
 
         _serverProcessId = OS.CreateProcess(OS.GetExecutablePath(), args.ToArray());
     }
@@ -310,6 +351,8 @@ public partial class Main : Node3D
         _units?.QueueFree();
 
         _state = config.CreateState();
+        _offlineLog.Clear();
+        if (replay is not null) _offlineLog.AddRange(replay);
         if (replay is not null)
             foreach (var entry in replay) _state.Execute(entry.PlayerId, entry.Command); // catching up: no animation
 
@@ -408,6 +451,8 @@ public partial class Main : Node3D
             switch (key.Keycode)
             {
                 case Key.Tab: SwitchViewer(); break;
+                case Key.F5: SaveOffline(); break;
+                case Key.F9: LoadOffline(SaveStore.QuickSavePath); break;
                 case Key.R: StartGame(_config with { Seed = (int)(Time.GetTicksMsec() % 100000) }, 0, null); break;
                 case Key.M:
                     // Same seed, so you can compare map types side by side.
@@ -504,6 +549,9 @@ public partial class Main : Node3D
             return;
         }
 
+        _offlineLog.Add(new LogEntry(_viewer, command));
+        SaveStore.Write(SaveStore.OfflineAutosavePath, new SaveData(_config, _offlineLog, Array.Empty<string?>()), out _);
+
         foreach (var ev in result.Events) Present(ev);
 
         // Hot-seat convenience: after ending a turn, hand over to whoever still has to play.
@@ -520,6 +568,35 @@ public partial class Main : Node3D
         }
 
         RefreshAll();
+    }
+
+    private void SaveOffline()
+    {
+        var data = new SaveData(_config, _offlineLog, Array.Empty<string?>());
+        _hud.Toast(SaveStore.Write(SaveStore.QuickSavePath, data, out var error)
+            ? $"Saved (turn {_state.Turn})"
+            : error ?? "Couldn't save.");
+    }
+
+    private void LoadOffline(string path)
+    {
+        var data = SaveStore.Read(path, out var error);
+        if (data is null)
+        {
+            if (_gameStarted) _hud.Toast(error ?? "Couldn't load that save.");
+            else _menu?.SetStatus(error ?? "Couldn't load that save.");
+            return;
+        }
+
+        _online = false;
+        StartGame(data.Config, viewer: 0, replay: data.Log.ToList());
+
+        // Resume with whoever still has orders to give this turn.
+        var next = _state.Players.FirstOrDefault(p => !p.Ready) ?? _state.Players[0];
+        _viewer = next.Id;
+        FocusOnOwnUnits();
+        RefreshAll();
+        _hud.Toast($"Loaded: turn {_state.Turn}, {GameConfig.PlayerNames[_viewer]} to play");
     }
 
     /// <summary>The server accepted a command (ours or someone else's): apply it to our copy and show what happened.</summary>

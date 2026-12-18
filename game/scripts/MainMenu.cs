@@ -12,6 +12,8 @@ public partial class MainMenu : CanvasLayer
     public event Action<GameConfig>? PlayOffline;
     public event Action<GameConfig, int>? Host;
     public event Action<string, int>? Join;
+    public event Action? ContinueOffline;
+    public event Action<string, int>? HostSaved;
 
     private OptionButton _mapType = null!;
     private OptionButton _players = null!;
@@ -59,6 +61,26 @@ public partial class MainMenu : CanvasLayer
         var host = new Button { Text = "Host an online game (friends join you)" };
         host.Pressed += () => Host?.Invoke(ReadConfig(), NetSession.DefaultPort);
         column.AddChild(host);
+
+        column.AddChild(Heading("Saved games"));
+        var resumeOffline = new Button
+        {
+            Text = "Continue offline game",
+            Disabled = !SaveStore.Exists(SaveStore.OfflineAutosavePath),
+            TooltipText = "Picks up where your last offline game left off (saved automatically after every move).",
+        };
+        resumeOffline.Pressed += () => ContinueOffline?.Invoke();
+        column.AddChild(resumeOffline);
+
+        string? latestOnline = SaveStore.LatestOnline();
+        var resumeOnline = new Button
+        {
+            Text = "Host your last online game again",
+            Disabled = latestOnline is null,
+            TooltipText = "Players get their old seats back when they rejoin.",
+        };
+        resumeOnline.Pressed += () => HostSaved?.Invoke(latestOnline!, NetSession.DefaultPort);
+        column.AddChild(resumeOnline);
 
         column.AddChild(Heading("Join a game"));
         _address = new LineEdit { PlaceholderText = $"address, e.g. 192.168.1.20:{NetSession.DefaultPort}", Text = "127.0.0.1" };

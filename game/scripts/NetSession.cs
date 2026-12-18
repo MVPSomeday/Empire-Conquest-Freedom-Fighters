@@ -46,10 +46,34 @@ public partial class NetSession : Node
     // Server
     // =======================================================================
 
-    public Error StartServer(int port, GameConfig config)
+    private string _savePath = "";
+
+    /// <summary>
+    /// Starts serving. The game is saved to <paramref name="savePath"/> after every change, so a crash or a closed
+    /// window never loses anything. Pass <paramref name="restore"/> to continue a saved game instead of starting fresh.
+    /// </summary>
+    public Error StartServer(int port, string savePath, GameConfig? newGame = null, SaveData? restore = null)
     {
-        _host = new GameHost(config);
-        _tokens = new string?[config.PlayerCount];
+        _savePath = savePath;
+        GameConfig config;
+        if (restore is not null)
+        {
+            _host = SaveFile.Restore(restore, out var restoreError);
+            if (_host is null)
+            {
+                GD.PrintErr($"[server] couldn't restore the save: {restoreError}");
+                return Error.InvalidData;
+            }
+            config = restore.Config;
+            _tokens = new string?[config.PlayerCount];
+            for (int i = 0; i < Math.Min(restore.SeatTokens.Count, _tokens.Length); i++) _tokens[i] = restore.SeatTokens[i];
+        }
+        else
+        {
+            config = newGame ?? throw new ArgumentNullException(nameof(newGame));
+            _host = new GameHost(config);
+            _tokens = new string?[config.PlayerCount];
+        }
 
         var peer = new ENetMultiplayerPeer();
         var error = peer.CreateServer(port, config.PlayerCount);
@@ -57,9 +81,22 @@ public partial class NetSession : Node
 
         Multiplayer.MultiplayerPeer = peer;
         Multiplayer.PeerDisconnected += OnPeerDisconnected;
-        GD.Print($"[server] listening on port {port}: {config.PlayerCount} players, {config.MapType} map, seed {config.Seed}");
+        GD.Print($"[server] listening on port {port}: {config.PlayerCount} players, {config.MapType} map, seed {config.Seed}"
+                 + (restore is not null ? $", resumed at turn {_host.State.Turn} ({_host.Log.Count} commands)" : ""));
+        Autosave();
         return Error.Ok;
     }
+
+    private void Autosave()
+    {
+        if (_host is null) return;
+        if (!SaveStore.Write(_savePath, new SaveData(_host.Config, _host.Log, _tokens), out var error))
+            GD.PrintErr($"[server] autosave failed: {error}");
+    }
+
+    /// <summary>Tokens go into the save file, so only accept plain letters and digits.</summary>
+    private static bool IsValidToken(string token) =>
+        token.Length is >= 8 and <= 64 && token.All(char.IsAsciiLetterOrDigit);
 
     private void OnPeerDisconnected(long peerId)
     {
@@ -89,7 +126,8 @@ public partial class NetSession : Node
         long peer = Multiplayer.GetRemoteSenderId();
         if (_slotOfPeer.ContainsKey(peer)) return;
 
-        int slot = string.IsNullOrEmpty(token) ? -1 : Array.IndexOf(_tokens, token);
+        if (!IsValidToken(token)) token = ""; // treat a malformed token as a brand-new player
+        int slot = token.Length == 0 ? -1 : Array.IndexOf(_tokens, token);
         if (slot < 0) slot = Array.IndexOf(_tokens, null);
         if (slot < 0)
         {
@@ -105,8 +143,9 @@ public partial class NetSession : Node
             ((ENetMultiplayerPeer)Multiplayer.MultiplayerPeer).DisconnectPeer((int)old);
         }
 
-        _tokens[slot] = string.IsNullOrEmpty(token) ? Guid.NewGuid().ToString("N") : token;
+        _tokens[slot] = token.Length == 0 ? Guid.NewGuid().ToString("N") : token;
         _slotOfPeer[peer] = slot;
+        Autosave(); // remember who sits where, so they can come back after a restart
         GD.Print($"[server] {GameConfig.PlayerNames[slot]} joined (peer {peer}); catching them up on {_host.Log.Count} commands");
 
         string log = string.Join('\n', _host.Log.Select(CommandText.Format));
@@ -136,6 +175,7 @@ public partial class NetSession : Node
             return;
         }
 
+        Autosave();
         uint checksum = _host.State.Checksum();
         foreach (long other in _slotOfPeer.Keys)
             RpcId(other, MethodName.ApplyCommand, slot, text, (int)checksum);
